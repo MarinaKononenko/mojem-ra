@@ -41,17 +41,11 @@ function drawProposal(doc,fonts,images,data){
   doc.image(src,x,y,{fit:[w,h],align:'center',valign:'center'});doc.restore()
  }
  page()
- const headline=data.agency,description=data.intro,perks=data.benefits
- let y=perks.length?212:244
- if(headline)y-=17;if(description)y-=27;
- imageAt('brand.png',184,y,591,101);y+=121;
- if(headline)y=label(headline,65,y,820,23,'Bold','center',B,2)+9
- if(description)label(description,133,y,684,14.4,'Regular','center',K,3)
- for(let n=0;n<perks.length;n++){
-  const cx=475+(n-(perks.length-1)/2)*287
-  doc.save().moveTo(cx-14,450).lineTo(cx+15,450).lineTo(cx+14,453.3).lineTo(cx-15,453.3).fill(B).restore()
-  label(perks[n],cx-128,465,256,14.8,'Bold','center',K,4)
- }
+ const logoW=591,logoH=101,logoY=(950*H/W-logoH)/2
+ imageAt('brand.png',(950-logoW)/2,logoY,logoW,logoH)
+ let y=logoY+logoH
+ if(data.agency)y=label(data.agency,76,y+20.9,798,22.8,'Bold','center',B,2)
+ if(data.intro)label(data.intro,138,y+11.4,674,14.7,'Regular','center',K,4)
  for(const i of data.items){
   page();
   const x=58.6,top=155,tableW=401.8,rh=48.8,gap=20,photoX=x+tableW+gap,photoW=410.8,photoH=360;
@@ -90,7 +84,7 @@ function drawProposal(doc,fonts,images,data){
  doc.end()
 }
 function proposalData(){
- return {agency:agencyName(),intro:introText(),benefits:benefits(),contact:contactText(),items:state.items.map(i=>({
+ return {agency:agencyName(),intro:introText(),contact:contactText(),items:state.items.map(i=>({
  name:slideTitle(i),badge:sticker(i),rows:tableRows(i),url:i.p.url,photo:photo(i),colors:palette(i).map(x=>x.img),grid:colorGrid(palette(i).length)
  }))}
 }

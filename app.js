@@ -62,13 +62,10 @@ function save(){
  try{localStorage.setItem(key,JSON.stringify(state));$('#saved').innerHTML=icon('check')+'Сохранено в браузере'}catch{$('#saved').textContent='Черновик не сохранён'}
 }
 function img(src,alt='',cls=''){return src?`<img class="${cls}" src="${esc(src)}" alt="${esc(alt)}" referrerpolicy="no-referrer">`:`<span class="blank">${icon('image')}</span>`}
-const defaultBenefits=['Бесплатно подготовим макет и образцы','Согласуем цены, оплату и резерв под проект','Возьмём на себя производство и доставку'];
-function benefits(){return defaultBenefits.map((v,n)=>(state['benefit'+n]??v).trim()).filter(Boolean)}
 function agencyName(){return state.agency.trim()}
 function introText(){return state.intro?.startsWith('Подобрали мерч для ваших клиентов. На следующих страницах')?'':(state.intro||'').trim()}
 function cover(){
- return `<article class="sheet cover"><div class="front">${img('brand.png','Mojem. Предложение, которое выбирают')}${agencyName()?'<h2>'+esc(agencyName())+'</h2>':''}${introText()?'<p>'+esc(introText())+'</p>':''}</div>
- <div class="perks">${benefits().map(v=>`<div><i></i>${esc(v)}</div>`).join('')}</div></article>`
+ return `<article class="sheet cover"><div class="front">${img('brand.png','Mojem. Предложение, которое выбирают')}${agencyName()?'<h2>'+esc(agencyName())+'</h2>':''}${introText()?'<p>'+esc(introText())+'</p>':''}</div></article>`
 }
 function slideTitle(i){
  let name=title(i).trim();
@@ -120,8 +117,8 @@ function panel(){
  let i=active();
  $('#panel').innerHTML=i?editItem(i):`<div class="padded"><div class="heading">${icon('file')}<h2>Предложение</h2><button class="light" data-act="new">${icon('plus')}Новое</button></div>
  <div class="pair first">${field('Агентство','agency',state.agency,55,'Название РА')}${moneyfield('Скидка','off',state.off,'%',0,100)}</div>
- <details ${page===last()?'open':''}><summary>${icon('edit')}Преимущества и контакты${icon('down')}</summary><div class="form">
- ${defaultBenefits.map((v,n)=>field('Преимущество '+(n+1),'benefit'+n,state['benefit'+n]??v,75)).join('')}<label>Текст на обложке<textarea data-field="intro" maxlength="200" rows="4">${esc(state.intro)}</textarea></label>
+ <details ${page===last()?'open':''}><summary>${icon('edit')}Обложка и контакты${icon('down')}</summary><div class="form">
+ <label>Текст на обложке<textarea data-field="intro" maxlength="200" rows="4">${esc(state.intro)}</textarea></label>
  ${field('Менеджер','manager',state.manager,40,'Имя и фамилия')}${field('Контакт','contact',state.contact,55)}</div></details></div>
  <div class="padded list"><div class="heading">${icon('box')}<h2>Товары</h2><span class="count">${state.items.length}</span></div>
  <button class="add" data-act="add">${icon('plus')}Выбрать из каталога</button>
