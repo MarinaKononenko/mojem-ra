@@ -1,21 +1,24 @@
 'use strict';
-function conflict(i){
+// A quote can include multiple operations even if the shop offers them as alternatives.
+function printingRules(i){
+ let warning=''
  const chosen=i.p.options.filter(o=>i.opt.includes(o.id))
  for(const o of chosen){
   for(const cond of o.rules||[]){
    for(const rule of cond.split('||')){
     const count=/^count<(\d+)$/.exec(rule)
-    if(count&&i.qty<+count[1])return o.name+' — от '+count[1]+' шт.'
+    if(count&&i.qty<+count[1])return {error:o.name+' — от '+count[1]+' шт.',warning}
     const [key,flag]=rule.split(':')
     if(!key||!i.p.options.some(t=>t.keyword===key))continue
     const other=chosen.find(t=>t.keyword===key&&t.id!==o.id)
-    if(flag==='checked'&&other)return 'Выберите один вариант нанесения из двух — «'+o.name+'» или «'+other.name+'».'
-    if(flag==='unchecked'&&!other)return 'Для «'+o.name+'» добавьте «'+i.p.options.find(t=>t.keyword===key).name+'».'
+    if(flag==='checked'&&other&&!warning)warning='На сайте «'+o.name+'» и «'+other.name+'» нельзя выбрать вместе. В КП учтены все выбранные способы. Уточните совместимость у производства.'
+    if(flag==='unchecked'&&!other)return {error:'Для «'+o.name+'» добавьте «'+i.p.options.find(t=>t.keyword===key).name+'».',warning}
    }
   }
  }
- return ''
+ return {error:'',warning}
 }
+function conflict(i){return printingRules(i).error}
 function offlineItem(url){
  const path=new URL(url).pathname.replace(/\/?$/,'/')
  const p=CACHE['https://mojem.com'+path]
@@ -178,10 +181,11 @@ function calc(i){
   const base=money(amount(i.printPrice)-sum('base')),net=money(cut(i.printPrice)-sum('net'))
   if(base||net)lines.push({name:'Корректировка нанесения',price:money(i.printPrice-sum('price')),base,net})
  }
- const print=sum('price'),unit=money(amount(price)+sum('base')),net=money(cut(price)+sum('net'))
+ const print=sum('price'),printBase=sum('base'),printNet=sum('net')
+ const unit=money(amount(price)+printBase),net=money(cut(price)+printNet)
  const roundedToZero=factor>0&&((price>0&&!cut(price))||lines.some(l=>l.price>0&&l.net===0))
  const custom=i.manual!=null||i.printPrice!=null||options.some(o=>i.linePrices?.[o.id]!=null)
- return {price,print,lines,unit,net,cut,amount,options,custom,roundedToZero,subtotal:money(unit*i.qty),total:money(net*i.qty),invalid:!!conflict(i)||!t||!price||!Number.isInteger(i.qty)||(i.p.max>0&&i.qty>=i.p.max)}
+ return {price,print,printBase,printNet,lines,unit,net,cut,amount,options,custom,roundedToZero,subtotal:money(unit*i.qty),total:money(net*i.qty),invalid:!!conflict(i)||!t||!price||!Number.isInteger(i.qty)||(i.p.max>0&&i.qty>=i.p.max)}
 }
 function choosePrinting(i,id,checked){
  const before=i.p.options.filter(o=>i.opt.includes(o.id))
@@ -228,10 +232,13 @@ function slideTitle(i){
 const sticker=i=>i.badge??(i.p.model==='LN0150');
 function tableRows(i,c=calc(i)){
  const row=(s,a,b)=>[s,c.invalid?'—':rub(a),c.invalid?'—':rub(b)]
+ // Add the existing line amounts so grouping doesn't change a saved quote.
+ const name=c.options.length>1?i.groupNote?.trim()||'Нанесение':c.lines[0].name
+ const label=name+(c.print||c.options.length?' / шт.':'')
  return [
   [`Тираж ${num(i.qty)} шт.`,c.custom?'Базовая цена':'Цена сайта','Цена для вас'],
   row('Изделие/шт.',c.amount(c.price),c.cut(c.price)),
-  ...c.lines.map(l=>row(l.name+(l.price||c.options.length?' / шт.':''),l.base,l.net)),
+  row(label,c.printBase,c.printNet),
   row('Итого/шт.',c.unit,c.net),
   row('Итого за тираж',c.subtotal,c.total)
  ]
@@ -426,7 +433,7 @@ function addRun(i){
 }
 
 function editItem(i){
- let p=i.p,v=variant(i),c=calc(i);
+ let p=i.p,v=variant(i),c=calc(i),warning=printingRules(i).warning;
  return `<div class="padded form"><div class="heading"><button class="light" data-page="0">${icon('left')}Все товары</button><div class="tools"><button data-act="up" title="Раньше" ${page===1?'disabled':''}>${icon('up')}</button><button data-act="down" title="Позже" ${page===state.items.length?'disabled':''}>${icon('down')}</button><button data-act="delete" title="Удалить">${icon('trash')}</button></div></div>
  <div><h2>${esc(p.name)}</h2><a class="source" href="${esc(p.url)}" target="_blank" rel="noopener">${icon('link')}${esc(p.model)} · mojem.com</a></div>
  ${p.variants.length>1?`<label>Вариант<select data-field="variant">${p.variants.map(x=>`<option value="${x.id}" ${v.id===x.id?'selected':''}>${esc(x.label)}</option>`).join('')}</select></label>`:''}
@@ -436,10 +443,11 @@ function editItem(i){
  <div class="muted" id="base">${priceInfo(i)}</div>
  <div class="manual"><details ${v.manualOnly?'open':''}><summary>Уточнить цены за штуку ${icon('down')}</summary><div class="form">
  <div class="${c.options.length>1?'line-prices':'pair'}">${moneyfield('Изделие','manual',i.manual,'₽',0,999999,'Прайс')}${c.options.length>1?c.options.map(o=>moneyfield(esc(o.name),'method-'+esc(o.id),i.linePrices?.[o.id],'₽',0,999999,esc(num(o.price)))).join(''):moneyfield('Нанесение','printPrice',i.printPrice,'₽',0,999999,'Авто')}</div>
- ${c.options.length>1&&i.printPrice!=null?'<small>В черновике задана общая цена нанесения '+rub(i.printPrice)+'. Укажите цену отдельного способа, чтобы перейти к расчёту по строкам.</small>':''}
+ ${c.options.length>1&&i.printPrice!=null?'<small>В черновике задана общая цена нанесения '+rub(i.printPrice)+'. Чтобы пересчитать сумму, измените цену одного из способов.</small>':''}
  <small>Цены до скидки. Чтобы вернуть цену из прайса, очистите поле. При смене тиража или варианта цены сбрасываются.</small></div></details></div>
- <div><h3>Нанесение</h3>${p.options.length>1?'<small class="method-hint">Можно выбрать несколько способов. Каждый попадёт в КП отдельной строкой.</small>':''}${p.options.map(o=>`<label class="choice"><input type="checkbox" data-option="${esc(o.id)}" ${i.opt.includes(o.id)?'checked':''}><span>${esc(o.name)}</span><b>+${rub(o.price)}</b></label>`).join('')}
- <details><summary>Свой вариант и подписи${icon('down')}</summary><div class="form">${moneyfield('Доплата за нанесение','extra',i.extra,'₽/шт.',0,99999)}${c.options.length>1?c.options.map((o,n)=>field('Подпись нанесения '+(n+1),'caption-'+esc(o.id),i.lineNotes?.[o.id]||'',85,esc(o.name))).join('')+field('Подпись доплаты','note',i.note,85,'Доплата за нанесение'):field('Подпись в таблице','note',i.note,85,'Автоматически')}${field('Название на слайде','title',i.title,85,p.name)}</div></details></div>
+ <div><h3>Нанесение</h3>${p.options.length>1?'<small class="method-hint">Можно выбрать несколько способов. В КП их стоимость суммируется в одной строке.</small>':''}${p.options.map(o=>`<label class="choice"><input type="checkbox" data-option="${esc(o.id)}" ${i.opt.includes(o.id)?'checked':''}><span>${esc(o.name)}</span><b>+${rub(o.price)}</b></label>`).join('')}
+ ${warning?'<small role="status" class="method-hint round-info" style="color:#a63b08">'+esc(warning)+'</small>':''}
+ <details><summary>Свой вариант и подписи${icon('down')}</summary><div class="form">${moneyfield('Доплата за нанесение','extra',i.extra,'₽/шт.',0,99999)}${c.options.length>1?field('Подпись в таблице','groupNote',i.groupNote||'',85,'Нанесение'):field('Подпись в таблице','note',i.note,85,'Автоматически')}${field('Название на слайде','title',i.title,85,p.name)}</div></details></div>
  <div><h3>Фото товара</h3><div class="gallery">${p.photos.map((s,n)=>`<button data-photo="${n}" class="${!i.useLocal&&s===i.photo?'selected':''}" title="Фото ${n+1}">${img(s,'Фото '+(n+1))}</button>`).join('')||'<span>У товара нет фото в слайдере</span>'}</div>${photoControls(i)}<label class="choice"><input type="checkbox" data-act="badge" ${sticker(i)?'checked':''}>Пометка «Только у нас!»</label></div>
  <div><div class="heading"><h3>Палитра · ${palette(i).length} из ${v.palette.length}</h3><button class="light" data-act="palette">${i.hide.length?'Все цвета':'Скрыть все'}</button></div>
  <div class="gallery colorset">${v.palette.map((x,n)=>`<button data-color="${n}" title="${esc(x.name+' · '+x.stock)}" class="${i.hide.includes(x.id)?'off':'selected'}">${img(x.img,x.name)}</button>`).join('')||'<span>Фото цветов не найдены</span>'}</div></div>
@@ -686,9 +694,9 @@ document.addEventListener('input',e=>{
   const id=k.slice(7);i.linePrices??={}
   if(el.value==='')delete i.linePrices[id];else i.linePrices[id]=val
   i.printPrice=null
- }else if(k.startsWith('caption-'))(i.lineNotes??={})[k.slice(8)]=val
+ }
  else if(k==='manual'||k==='printPrice')i[k]=el.value===''?null:val;else if(k==='individual')i.off=el.value===''?null:val;
- else if(['qty','extra','note','title'].includes(k))i[k]=val;else state[k]=val;
+ else if(['qty','extra','note','groupNote','title'].includes(k))i[k]=val;else state[k]=val;
  save();stage();
  if($('#rows'))$('#rows').innerHTML=rows();
  if(i){$('#base').innerHTML=priceInfo(i);$$('[data-tier]').forEach((b,n)=>b.classList.toggle('on',variant(i).tiers[n][1]===calc(i).price))}
