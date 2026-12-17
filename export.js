@@ -46,33 +46,62 @@ function drawProposal(doc,fonts,images,data){
  let y=logoY+logoH
  if(data.agency)y=label(data.agency,76,y+20.9,798,22.8,'Bold','center',B,2)
  if(data.intro)label(data.intro,138,y+11.4,674,14.7,'Regular','center',K,4)
+ const b=offerBox
+ const measure=(s,bold)=>doc.font(bold?'Bold':'Regular').fontSize(100).widthOfString(s)/100
  for(const i of data.items){
-  page();
-  const x=58.6,top=155,tableW=401.8,rh=48.8,gap=20,photoX=x+tableW+gap,photoW=410.8,photoH=360;
-  const head=wrapPDF(doc,i.name,i.badge?550:805,20.2,'Bold',2)
-  const hw=Math.max(...head.lines.map(line=>doc.widthOfString(line)));
-  label(i.name,64.5,top-20-head.lines.length*head.sz*1.24,i.badge?550:805,head.sz,'Bold','left',K,2);
-  if(i.badge)imageAt('exclusive.png',Math.min(674,94+hw),top-91,206,74);
-  const edges=[0,.4,.7,1].map(f=>x+tableW*f);
-  doc.lineWidth(.85).strokeColor('#eaeaea');
-  for(const col of edges)doc.moveTo(col,top).lineTo(col,top+5*rh).stroke()
-  for(let n=0;n<=5;n++)doc.moveTo(x,top+n*rh).lineTo(x+tableW,top+n*rh).stroke()
-  i.rows.forEach((row,r)=>row.forEach((s,c)=>{
-    const hot=r===3&&c!==1, face=hot||!r?'Bold':'Regular';
-    const px=edges[c]+5.2, w=edges[c+1]-edges[c]-10.4;
-    const [main,sale]=s.split('\n');
-    const text=wrapPDF(doc,main,w,hot?15.2:13.1,face,c===0&&r===2?3:1)
-    const py=top+r*rh+(rh-text.lines.length*text.sz*1.24-(sale?17:0))/2;
-    label(main,px,py,w,text.sz,face,c?'right':'left',hot?P:K,c===0&&r===2?3:1)
-    if(sale)label(sale,px,py+16.5,w,15.2,'Bold','right',P)
-  }));
-  imageAt(i.photo,photoX,top,photoW,photoH)
-  const {cols,rows}=i.grid,cellW=tableW/cols,cellH=(photoH-5*rh-13)/rows
-  i.colors.forEach((url,n)=>{
-   const w=Math.min(cellW-3,152),h=cellH-3;
-   imageAt(url,x+(n%cols)*cellW+(cellW-w)/2,top+rh*5+13+Math.floor(n/cols)*cellH+1.5,w,h)
+  page()
+  const t=offerTypography(i,measure),x=b.x,w=b.w
+  const block=(x,y,w,h,r,color)=>doc.roundedRect(x,y,w,h,r).fill(color)
+  const rule=(x,y,x2,y2,color,lineWidth=.85)=>doc.moveTo(x,y).lineTo(x2,y2).lineWidth(lineWidth).strokeColor(color).stroke()
+  function line(s,x,cy,sz,color='#16161a',bold=false,align='left'){
+   doc.font(bold?'Bold':'Regular').fontSize(sz).fillColor(color)
+   const len=doc.widthOfString(s)
+   doc.text(s,x-(align==='right'?len:align==='center'?len/2:0),cy-doc.currentLineHeight()/2,{lineBreak:false})
+   return len
+  }
+  const ty=b.top+42
+  line(t.main,x,ty-(t.sub?t.subSize*.59+3:0),t.titleSize,'#242426')
+  if(t.sub)line(t.sub,x,ty+t.titleSize*.59+3,t.subSize,'#85858b')
+  if(i.badge)imageAt('exclusive.png',x+w-134,ty-24,134,48)
+  const h=b.heights.reduce((s,n)=>s+n,0),top=b.tableY
+  doc.save().roundedRect(x,top,w,h,16.5).clip()
+  doc.rect(x,top,w,b.heights[0]).fill('#f0f0f2')
+  doc.rect(x,top+h-b.heights[4]-b.heights[3],w,b.heights[3]).fill('#ffebf3')
+  let cy=top
+  t.cells.forEach((row,r)=>{
+   let cx=x
+   if(r)rule(x,cy,x+w,cy,'#ececee',.75)
+   row.forEach(({lines,size,bold},c)=>{
+    const hot=r===3&&c!==1
+    lines.forEach((s,j)=>line(s,c?cx+b.widths[c]-12:cx+12,cy+b.heights[r]/2+(j-(lines.length-1)/2)*size*1.18,size,hot?offerPink:'#16161a',bold,c?'right':'left'))
+    cx+=b.widths[c]
+   })
+   cy+=b.heights[r]
   })
-  if(i.url){doc.link(64,top-87,Math.min(826,hw+4),68,i.url);doc.link(photoX,top,photoW,photoH,i.url)}
+  for(const col of [x+b.widths[0],x+w-b.widths[2]])rule(col,top,col,top+h,'#e1e1e3')
+  doc.restore()
+  doc.roundedRect(x,top,w,h,16.5).lineWidth(.9).strokeColor('#dedee1').stroke()
+  const center=b.barY+b.barH/2
+  block(x,b.barY,w,b.barH,19,'#f2f2f3')
+  line('Цена для вас',x+20,center-(i.sale?t.netSize*.55+3:0),19,'#414146')
+  line(i.rows[3][2],i.sale?x+20:x+w-20,center+(i.sale?14.2:0),t.netSize,offerPink,false,i.sale?'left':'right')
+  if(i.sale){
+   rule(x+218,center-45.5,x+218,center+45.5,'#d5d5d8',1.14)
+   const mid=x+265.5,half=line(i.rows[3][1],mid,center,t.oldSize,'#414146',false,'center')*.53
+   rule(mid-half,center+half*.12,mid+half,center-half*.12,'#414146',1.24)
+   block(x+313,center-24.25,104,48.5,24.25,offerPink)
+   line(i.sale,x+365,center,t.saleSize,'#ffffff',true,'center')
+  }
+  const photoY=i.colors.length?b.top:(950*H/W-b.photoH)/2
+  doc.save().roundedRect(b.photoX,photoY,b.photoW,b.photoH,16).clip()
+  imageAt(i.photo,b.photoX,photoY,b.photoW,b.photoH)
+  doc.restore()
+  const boxes=colorPositions(i.colors.map(src=>images.get('ratio:'+src)||1))
+  i.colors.forEach((src,n)=>{
+   const cell=boxes[n]
+   imageAt(images.has('color:'+src)?'color:'+src:src,b.photoX+cell.x,b.paletteY+cell.y,cell.w,cell.h)
+  })
+  if(i.url){doc.link(x,b.top,w,84,i.url);doc.link(b.photoX,photoY,b.photoW,b.photoH,i.url)}
  }
  page();
  label('Весь ассортимент на нашем сайте',40,268,870,31,'Italic','center')
@@ -84,9 +113,7 @@ function drawProposal(doc,fonts,images,data){
  doc.end()
 }
 function proposalData(){
- return {agency:agencyName(),intro:introText(),contact:contactText(),items:state.items.map(i=>({
- name:slideTitle(i),badge:sticker(i),rows:tableRows(i),url:i.p.url,photo:photo(i),colors:palette(i).map(x=>x.img),grid:colorGrid(palette(i).length)
- }))}
+ return {agency:agencyName(),intro:introText(),contact:contactText(),items:state.items.map(offerData)}
 }
 let pdfLoading;
 async function loadKit(){
@@ -101,13 +128,70 @@ async function pdfBytes(url){
  if(!r.ok)throw Error('Ошибка загрузки файла')
  return r.arrayBuffer()
 }
+// Only color samples use this crop. Slider photos always keep their full frame.
+function swatchBounds(rgba,w,h){
+ let x0=w,y0=h,x1=-1,y1=-1
+ for(let y=0;y<h;y++){
+  for(let x=0,j=y*w*4;x<w;x++,j+=4){
+   if(rgba[j]>=245&&rgba[j+1]>=245&&rgba[j+2]>=245)continue
+   x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)
+  }
+ }
+ if(x1-x0<w*.055||y1-y0<h*.055)return [0,0,w,h]
+ const pad=Math.max(2,Math.ceil(Math.max(w,h)*.014))
+ x0=Math.max(0,x0-pad);y0=Math.max(0,y0-pad)
+ return [x0,y0,Math.min(w,x1+pad+1)-x0,Math.min(h,y1+pad+1)-y0]
+}
+const swatches=new Map(),swatchQueue=[]
+let swatchJobs=0
+function pumpSwatches(){
+ while(swatchJobs<5&&swatchQueue.length){
+  const job=swatchQueue.shift();swatchJobs++
+  raster(job.url,false).then(job.ok,e=>{swatches.delete(job.url);job.fail(e)}).finally(()=>{swatchJobs--;pumpSwatches()})
+ }
+}
+function getSwatch(url){
+ if(!swatches.has(url)){
+  if(swatches.size>=180)swatches.delete(swatches.keys().next().value)
+  swatches.set(url,new Promise((ok,fail)=>{swatchQueue.push({url,ok,fail});pumpSwatches()}))
+ }
+ return swatches.get(url)
+}
+async function refreshSwatches(root){
+ if(!root.querySelectorAll)return
+ await Promise.all([...root.querySelectorAll('.colors')].map(async group=>{
+  const imgs=[...group.querySelectorAll('img[data-swatch]')]
+  const samples=await Promise.all(imgs.map(el=>getSwatch(el.dataset.swatch).catch(()=>null)))
+  if(!group.isConnected)return
+  const boxes=colorPositions(samples.map(a=>a?.ratio||1))
+  function update(target){
+   const list=target.querySelectorAll('img[data-swatch]')
+   if(list.length!==imgs.length||imgs.some((img,n)=>img.dataset.swatch!==list[n].dataset.swatch))return
+   list.forEach((el,n)=>{
+    const {x,y,w,h}=boxes[n]
+    el.parentElement.style.cssText=boxStyle(x,y,w,h)
+    if(samples[n])el.src=samples[n].src
+   })
+  }
+  update(group)
+  document.querySelectorAll('#strip .colors').forEach(update)
+ }))
+}
 async function raster(url,big){
  const picture=async src=>{
   const data=await pdfBytes(src);
   const img=await createImageBitmap(new Blob([data]));
-  const canvas=document.createElement('canvas'),scale=Math.min(1,(big?1650:370)/Math.max(img.width,img.height))
+  const canvas=document.createElement('canvas'),scale=Math.min(1,(big?1650:720)/Math.max(img.width,img.height))
   canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
   const g=canvas.getContext('2d');g.fillStyle='white';g.fillRect(0,0,canvas.width,canvas.height);g.imageSmoothingQuality='high';g.drawImage(img,0,0,canvas.width,canvas.height);img.close()
+  if(!big){
+   const bounds=swatchBounds(g.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height)
+   const trimmed=document.createElement('canvas')
+   trimmed.width=bounds[2];trimmed.height=bounds[3]
+   trimmed.getContext('2d').drawImage(canvas,...bounds,0,0,trimmed.width,trimmed.height)
+   const src=trimmed.toDataURL('image/jpeg',.95)
+   return {src,ratio:trimmed.width/trimmed.height}
+  }
   const file=await new Promise(ok=>canvas.toBlob(ok,'image/jpeg',big?.92:.91))
   return file.arrayBuffer()
  }
@@ -120,12 +204,21 @@ async function downloadProposal(){
  try{
   const [reg,bold,it,brand,badge]=await Promise.all(['VelaSans-Regular.woff','VelaSans-SemiBold.woff','Stapel-NarrowBoldItalic.woff','brand.png','exclusive.png'].map(pdfBytes).concat([loadKit()]))
   const fonts={Regular:reg,Bold:bold,Italic:it},images=new Map([['brand.png',brand],['exclusive.png',badge]]);
-  const large=new Set(data.items.map(i=>i.photo)),sources=[...new Set(data.items.flatMap(i=>[i.photo,...i.colors]).filter(Boolean))]
+  const photos=new Set(data.items.map(i=>i.photo).filter(Boolean))
+  const colors=new Set(data.items.flatMap(i=>i.colors).filter(Boolean))
+  const sources=[...new Set([...photos,...colors])]
   let cursor=0,count=0,errors=[]
   async function worker(){
    while(cursor<sources.length){
     const src=sources[cursor++]
-    try{images.set(src,await raster(src,large.has(src)))}catch{errors.push(src)}
+    try{
+     if(photos.has(src))images.set(src,await raster(src,true))
+     if(colors.has(src)){
+      const sample=await getSwatch(src)
+      images.set('color:'+src,sample.src)
+      images.set('ratio:'+src,sample.ratio)
+     }
+    }catch{errors.push(src)}
     b.textContent='Фото '+(++count)+' / '+sources.length
    }
   }

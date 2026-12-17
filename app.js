@@ -80,19 +80,110 @@ function slideTitle(i){
 }
 const sticker=i=>i.badge??(i.p.model==='LN0150');
 function tableRows(i){
- const c=calc(i), off=discount(i);
+ const c=calc(i);
  let label=i.note||c.options.map(o=>o.name).join(' + ')||(c.print?'Нанесение':'Без нанесения');
  if(label.length>82)label='Нанесение по согласованному макету';
  const row=(s,a,b)=>[s,c.invalid?'—':rub(a),c.invalid?'—':rub(b)];
- return [[`Тираж ${num(i.qty)} шт.`,i.manual!=null||i.printPrice!=null?'Базовая цена':'Цена сайта','Цена для вас'+(off?'\n−'+num(off)+'%':'')],row('Изделие/шт.',c.price,c.cut(c.price)),row(label+(c.print?' / шт.':''),c.print,c.cut(c.print)),row('Итого/шт.',c.unit,c.net),row('Итого за тираж',c.subtotal,c.total)]
+ return [[`Тираж ${num(i.qty)} шт.`,i.manual!=null||i.printPrice!=null?'Базовая цена':'Цена сайта','Цена для вас'],row('Изделие/шт.',c.price,c.cut(c.price)),row(label+(c.print?' / шт.':''),c.print,c.cut(c.print)),row('Итого/шт.',c.unit,c.net),row('Итого за тираж',c.subtotal,c.total)]
 }
-function colorGrid(n){let rows=n<=5?1:n<=12?2:n<=24?3:Math.ceil(n/9);return {rows,cols:Math.max(1,Math.ceil(n/rows))}}
+const offerBox={x:44,w:434,photoX:498,photoW:408,photoH:357.4,top:46,tableY:150,
+ heights:[50,50,65,50,50],widths:[190,116,128],barY:438,barH:139,paletteY:428,paletteH:149};
+const offerPink='#f50078';
+function colorGrid(n,ratio=1){
+ const {photoW,paletteH}=offerBox;
+ const gap=n<=5?9:n<=12?7:4;
+ let best;
+ for(let r=1;r<=(n<=5?1:Math.ceil(Math.sqrt(n)));r++){
+  const cols=Math.max(1,Math.ceil(n/r)),rows=Math.max(1,Math.ceil(n/cols));
+  const w=(photoW-gap*(cols-1))/cols,h=(paletteH-gap*(rows-1))/rows;
+  const score=Math.min(w/ratio,h);
+  if(!best||score>best.score)best={rows,cols,w,h,score,gap}
+ }
+ return best
+}
+function colorPositions(ratios){
+ const n=ratios.length,ratio=ratios.slice().sort((a,b)=>a-b)[Math.floor(n/2)]||1;
+ const {cols,w,h,gap}=colorGrid(n,ratio)
+ return ratios.map((_,j)=>{
+  const row=Math.floor(j/cols),count=Math.min(n-row*cols,cols);
+  return {x:(offerBox.photoW-count*w-(count-1)*gap)/2+(j%cols)*(w+gap),y:row*(h+gap),w,h}
+ })
+}
+function offerData(i){
+ const rows=tableRows(i),c=calc(i),off=discount(i);
+ return {name:slideTitle(i),badge:sticker(i),rows,url:i.p.url,photo:photo(i),colors:palette(i).map(x=>x.img),
+  sale:!c.invalid&&off>0&&c.net<c.unit-1e-6?'−'+num(off)+'%':''}
+}
+const cq=n=>(n/9.5).toFixed(5)+'cqw';
+const boxStyle=(x,y,w,h)=>'left:'+cq(x)+';top:'+cq(y)+';width:'+cq(w)+';height:'+cq(h);
+let measureCtx;
+function previewWidth(s,bold){
+ if(!document.createElement)return s.length*.56
+ measureCtx??=document.createElement('canvas').getContext('2d')
+ measureCtx.font=(bold?'600':'400')+' 100px Vela,Arial,sans-serif'
+ return measureCtx.measureText(s).width/100
+}
+function offerTypography(d,measure){
+ function fit(s,max,w,bold=false){
+  return Math.min(max,(w-1)/Math.max(.01,measure(s,bold)))
+ }
+ const width=offerBox.w-(d.badge?148:0)
+ let [main,sub]=d.name.split('\n')
+ if(sub&&measure(main,false)*23>width&&measure(sub,false)<measure(main,false)*.75){
+  const words=d.name.split(/\s+/)
+  let best=Infinity
+  for(let n=1;n<words.length;n++){
+   const a=words.slice(0,n).join(' '),b=words.slice(n).join(' ')
+   const cost=Math.max(measure(a,false)*1.24,measure(b,false))+(/^(мл|см|мм|шт\.)/i.test(b)?8:0)+(/ (с|для|и|на)$/i.test(a)?6:0)
+   if(cost<best){best=cost;main=a;sub=b}
+  }
+ }
+ const titleSize=fit(main,34,width),subSize=sub?fit(sub,Math.min(23,titleSize*.87),width):0
+ const cells=d.rows.map((row,r)=>row.map((s,c)=>{
+  const hot=r===3&&c!==1,bold=hot&&c===2
+  const w=offerBox.widths[c]-24
+  if(!c&&r===2){
+   const bracket=s.indexOf(' (')
+   if(bracket>0){
+    const lines=[s.slice(0,bracket),s.slice(bracket+1)]
+    const size=Math.min(...lines.map(part=>fit(part,15,w)))
+    if(size>=12)return {size,lines,bold}
+   }
+   let size=15,lines
+   do{
+    lines=['']
+    for(const word of s.replace(/ \/ шт\.$/,' / шт.').split(/ +/)){
+     let last=lines.length-1,joined=(lines[last]+' '+word).trim()
+     if(measure(joined,false)*size<=w)lines[last]=joined
+     else if(measure(word,false)*size<=w)lines.push(word)
+     else{
+      for(const ch of word){
+       if(measure(lines.at(-1)+ch,false)*size>w)lines.push('')
+       lines[lines.length-1]+=ch
+      }
+     }
+    }
+    if(lines.length===3&&size>13&&lines[2].length<8){size-=.4;continue}
+    if(lines.length<=3||size<=8)break
+    size-=.4
+   }while(true)
+   return {size,lines,bold}
+  }
+  return {size:fit(s,hot?20:!r&&!c?18:!r?15.6:16.5,w,bold),lines:[s],bold}
+ }))
+ return {main,sub,titleSize,subSize,cells,netSize:fit(d.rows[3][2],40,d.sale?183:240),oldSize:fit(d.rows[3][1],21,78),saleSize:fit(d.sale,26,87,true)}
+}
 function product(i){
- const colors=palette(i),grid=colorGrid(colors.length),name=slideTitle(i);
- return `<article class="sheet goods"><div class="sheethead"><h2 style="font-size:${name.length>75?'1.64':name.length>50?'1.9':'2.12'}cqw"><a href="${esc(i.p.url)}" target="_blank" rel="noopener">${esc(name)}</a></h2>${sticker(i)?img('exclusive.png','Только у нас!'):''}</div>
- <div class="layout"><div class="priceblock"><table><tbody>${tableRows(i).map((cells,r)=>`<tr class="${r===3?'accent':''}">${cells.map((t,c)=>`<td style="font-size:${t.length>65?'1.02':t.length>42?'1.14':t.length>30?'1.24':r===3&&c!==1?'1.6':'1.38'}cqw">${esc(t).replace('\n','<br><strong>')}${t.includes('\n')?'</strong>':''}</td>`).join('')}</tr>`).join('')}</tbody></table>
- <div class="colors" style="--cols:${grid.cols};--rows:${grid.rows}">${colors.map(x=>`<span title="${esc(x.name)}">${img(x.img,x.name)}</span>`).join('')}</div></div>
- <div class="portrait">${img(photo(i),title(i))}</div></div></article>`
+ const d=offerData(i),b=offerBox,t=offerTypography(d,previewWidth),colors=palette(i);
+ const [_,old,net]=d.rows[3],pos=colorPositions(colors.map(()=>1));
+ const place=boxStyle(b.photoX,colors.length?b.top:(950*21/32-b.photoH)/2,b.photoW,b.photoH)
+ return `<article class="sheet goods">
+ <div class="sheethead" style="${boxStyle(b.x,b.top,b.w,84)}"><h2><a href="${esc(d.url)}" target="_blank" rel="noopener"><span style="font-size:${cq(t.titleSize)}">${esc(t.main)}</span>${t.sub?`<span style="font-size:${cq(t.subSize)}">${esc(t.sub)}</span>`:''}</a></h2>${d.badge?img('exclusive.png','Только у нас!'):''}</div>
+ <div class="priceblock" style="${boxStyle(b.x,b.tableY,b.w,b.heights.reduce((s,v)=>s+v,0))}"><table><colgroup>${b.widths.map(w=>`<col style="width:${100*w/b.w}%">`).join('')}</colgroup><tbody>${t.cells.map((row,r)=>`<tr class="${r===3?'accent':''}" style="height:${cq(b.heights[r])}">${row.map(c=>`<td style="font-size:${cq(c.size)}">${c.lines.map(esc).join('<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+ <div class="deal ${d.sale?'':'plain'}" style="${boxStyle(b.x,b.barY,b.w,b.barH)}"><div><span>Цена для вас</span><strong style="font-size:${cq(t.netSize)}">${esc(net)}</strong></div>${d.sale?`<s style="font-size:${cq(t.oldSize)}">${esc(old)}</s><b style="font-size:${cq(t.saleSize)}">${esc(d.sale)}</b>`:''}</div>
+ <div class="portrait" style="${place}">${img(d.photo,title(i))}</div>
+ <div class="colors" style="${boxStyle(b.photoX,b.paletteY,b.photoW,b.paletteH)}">${colors.map((x,j)=>`<span title="${esc(x.name)}" style="${boxStyle(pos[j].x,pos[j].y,pos[j].w,pos[j].h)}"><img alt="${esc(x.name)}" data-swatch="${esc(x.img)}" src="${esc(x.img)}" referrerpolicy="no-referrer"></span>`).join('')}</div>
+ </article>`
 }
 function contactText(){return [state.manager,state.contact].filter(Boolean).join('  ·  ')}
 function closing(){return `<article class="sheet end"><h2>Весь ассортимент на нашем сайте</h2><a href="https://mojem.com/" target="_blank" rel="noopener">mojem.com</a><p>${esc(contactText())}</p></article>`}
@@ -100,6 +191,7 @@ function closing(){return `<article class="sheet end"><h2>Весь ассорт�
 const slide=n=>n===0?cover():n===last()?closing():product(state.items[n-1]);
 function stage(){if(mode)printSheets();else $('#print').replaceChildren();
  $('#paper').innerHTML=slide(page);
+ if(!mode&&typeof refreshSwatches==='function')refreshSwatches($('#paper'));
  $('#num').textContent=(page+1)+' / '+(last()+1);
  $('#pageName').textContent=page===0?'Обложка':page===last()?'Контакты':active().p.model||'Товар';
  $('[data-act=prev]').disabled=!page;$('[data-act=next]').disabled=page===last();
@@ -306,7 +398,7 @@ function preview(){
  if(mode)printSheets();else $('#print').replaceChildren();
  window.scrollTo(0,0)
 }
-function printSheets(){$('#print').innerHTML=Array.from({length:last()+1},(_,n)=>`<div class="paper">${slide(n)}</div>`).join('')}
+function printSheets(){$('#print').innerHTML=Array.from({length:last()+1},(_,n)=>`<div class="paper">${slide(n)}</div>`).join('');if(typeof refreshSwatches==='function')return refreshSwatches($('#print'))}
 async function exportPDF(){
  if(busy)return notify('Дождитесь проверки цен');
  if(!state.items.length)return notify('Добавьте хотя бы один товар');
@@ -317,9 +409,9 @@ async function exportPDF(){
  }else downloadProposal()
 }
 async function printReady(){
- printSheets();
+ const ready=printSheets();
  const b=$('#pdf');b.disabled=true;const original=b.innerHTML;b.textContent='Подготовка…';
- await document.fonts.ready;
+ await Promise.all([document.fonts.ready,ready]);
  const pics=$$('#print img');await Promise.race([Promise.allSettled(pics.map(p=>p.decode())),new Promise(r=>setTimeout(r,14000))]);
  b.innerHTML=original;b.disabled=false;
  const run=()=>{document.title='MOJEM — '+(state.agency||'Предложение');window.print();document.title='Предложения для РА · MOJEM'};
@@ -380,3 +472,5 @@ $('[data-act=prev]').innerHTML=icon('left');$('[data-act=next]').innerHTML=icon(
 window.addEventListener('beforeprint',()=>{if(!$('#print').children.length)printSheets()});
 render();if(first&&location.protocol!=='file:')sync(true);else if(state.items.some(i=>!i.p.checked||Date.now()-i.p.checked>86400000)){warning='Проверьте цены на mojem.com перед отправкой.';stage()}
 
+
+if(document.fonts)document.fonts.ready.then(()=>stage());
