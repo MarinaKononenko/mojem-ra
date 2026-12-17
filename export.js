@@ -177,6 +177,8 @@ async function refreshSwatches(root){
  }))
 }
 async function raster(url,big){
+ // Local uploads are already flattened and scaled. Never send them to the image proxy.
+ if(url.startsWith('blob:'))return pdfBytes(url)
  const picture=async src=>{
   const data=await pdfBytes(src);
   const img=await createImageBitmap(new Blob([data]));

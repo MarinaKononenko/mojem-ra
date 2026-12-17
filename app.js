@@ -32,7 +32,7 @@ async function loadItem(url){
 }
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[<>"'&]/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
-const paths={eye:'M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',sync:'M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6m6 5a9 9 0 0 1-15 6l-3-3m0 6v-6h6',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M6 6l12 12M6 18 18 6',plus:'M5 12h14M12 5v14',check:'M4 12l5 5L20 6',edit:'M15 5l4 4M4 20l5-1L21 7l-4-4L5 15Z',trash:'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',user:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',box:'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M8 4l9 5',link:'M9 14l6-6m-5 1 5-5a4 4 0 0 1 6 6l-4 4m-3 1-5 5a4 4 0 0 1-6-6l4-4',up:'M5 15l7-7 7 7',down:'M5 9l7 7 7-7',file:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h4',search:'M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',image:'M3 3h18v18H3zM3 17l6-6 6 6 3-3 3 3M14 8h1'};
+const paths={upload:'M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5',eye:'M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',sync:'M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6m6 5a9 9 0 0 1-15 6l-3-3m0 6v-6h6',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M6 6l12 12M6 18 18 6',plus:'M5 12h14M12 5v14',check:'M4 12l5 5L20 6',edit:'M15 5l4 4M4 20l5-1L21 7l-4-4L5 15Z',trash:'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',user:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',box:'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M8 4l9 5',link:'M9 14l6-6m-5 1 5-5a4 4 0 0 1 6 6l-4 4m-3 1-5 5a4 4 0 0 1-6-6l4-4',up:'M5 15l7-7 7 7',down:'M5 9l7 7 7-7',file:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h4',search:'M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',image:'M3 3h18v18H3zM3 17l6-6 6 6 3-3 3 3M14 8h1'};
 const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`;
 const num=n=>(Math.round(n*100)/100).toLocaleString('ru-RU',{maximumFractionDigits:2,minimumFractionDigits:Math.round(n*100)%100?2:0}).replace(/(\d)(?=\d{3}(?:,|$))/,'$1 '),rub=n=>num(n)+' ₽';
 const seeds=['CT5001','BR7009','CT7289','SB0191','LN0150','SP0780'], key='mojem-ra-v1',demo=new URLSearchParams(location.search).has('demo');
@@ -49,7 +49,100 @@ if(state.example&&state.agency==='РА «Вектор»')state.agency='';
 
 let page=0,mode=false,busy=false,warning='',syncText='',timer,revision=0;
 const active=()=>state.items[page-1],last=()=>state.items.length+1,variant=i=>i.p.variants.find(v=>v.id===i.v)||i.p.variants[0],palette=i=>variant(i).palette.filter(c=>!i.hide.includes(c.id)),discount=i=>i.off??state.off, title=i=>i.title||i.p.name;
-const photo=i=>i.photo||palette(i)[0]?.img||'';
+// A draft keeps only a reference. Duplicated sheets can share one local JPEG.
+const localPhotos=new Map()
+const photoIds=()=>new Set(state.items.map(i=>i.localPhoto).filter(Boolean))
+let photoBusy=false,photoDb
+async function photoRecord(op,id,blob){
+ if(!photoDb)photoDb=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('mojem-ra-photos',1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('photos')
+  req.onsuccess=()=>resolve(req.result)
+  req.onerror=()=>reject(req.error)
+ })
+ const db=await photoDb
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('photos',op==='get'?'readonly':'readwrite'),store=tx.objectStore('photos')
+  const req=op==='put'?store.put(blob,id):store[op](id)
+  tx.oncomplete=()=>resolve(req.result)
+  tx.onabort=()=>reject(tx.error)
+ })
+}
+function releasePhotos(){
+ if(!localPhotos.size)return
+ const used=photoIds()
+ for(const [id,url] of localPhotos){
+  if(used.has(id))continue
+  localPhotos.delete(id)
+  URL.revokeObjectURL(url)
+  if(!demo)photoRecord('delete',id).catch(()=>{})
+ }
+}
+async function restorePhotos(){
+ const ids=photoIds()
+ if(!ids.size)return
+ photoBusy=true
+ await Promise.all([...ids].map(async id=>{
+  try{
+   const blob=await photoRecord('get',id)
+   if(blob&&photoIds().has(id))localPhotos.set(id,URL.createObjectURL(blob))
+  }catch{}
+ }))
+ photoBusy=false
+ render()
+ if(state.items.some(missingPhoto))notify('Загрузите недоступное фото заново или выберите снимок из слайдера.')
+}
+function missingPhoto(i){return i.useLocal&&!localPhotos.has(i.localPhoto)}
+async function preparePhoto(file){
+ const pic=await createImageBitmap(file)
+ try{
+  const canvas=document.createElement('canvas'),scale=Math.min(1,1650/Math.max(pic.width,pic.height))
+  canvas.width=Math.max(1,Math.round(pic.width*scale))
+  canvas.height=Math.max(1,Math.round(pic.height*scale))
+  const g=canvas.getContext('2d')
+  g.fillStyle='white';g.fillRect(0,0,canvas.width,canvas.height)
+  g.imageSmoothingQuality='high';g.drawImage(pic,0,0,canvas.width,canvas.height)
+  const blob=await new Promise(ok=>canvas.toBlob(ok,'image/jpeg',.94))
+  if(!blob)throw Error('image')
+  return blob
+ }finally{pic.close()}
+}
+async function importPhoto(i,file){
+ if(!file||photoBusy||!i)return
+ photoBusy=true
+ const id=crypto.randomUUID()
+ let stored=false,prepared=false
+ try{
+  revision++
+  const button=$('[data-act=upload]')
+  button.disabled=true;button.textContent='Готовим фото…'
+  const blob=await preparePhoto(file)
+  prepared=true
+  if(!demo){await photoRecord('put',id,blob);stored=true}
+  if(!state.items.includes(i)){
+   if(stored)await photoRecord('delete',id)
+   return
+  }
+  localPhotos.set(id,URL.createObjectURL(blob))
+  i.localPhoto=id;i.useLocal=true
+  if(active()===i)redraw();else changed()
+  notify('Фото добавлено')
+ }catch{
+  notify(prepared?'Не удалось сохранить фото. Проверьте свободное место в браузере.':'Не удалось открыть фото. Попробуйте JPG, PNG или WebP.')
+ }finally{
+  photoBusy=false
+  const b=$('[data-act=upload]')
+  if(b){b.disabled=false;b.innerHTML=icon('upload')+'Загрузить с компьютера'}
+ }
+}
+function photoControls(i){
+ const url=localPhotos.get(i.localPhoto)
+ return `<button class="add upload" data-act="upload">${icon('upload')}Загрузить с компьютера</button>
+ <input type="file" id="localFile" accept="image/*" hidden>
+ ${i.localPhoto?`<div class="local-choice"><button data-act="local" aria-pressed="${!!i.useLocal}" ${url?'':'disabled'}>${img(url)}${url?'Моё фото':'Фото недоступно'}${i.useLocal&&url?icon('check'):''}</button><button data-act="forget" title="Убрать своё фото с этого листа">${icon('close')}</button></div>`:''}`
+}
+
+const photo=i=>i.useLocal?localPhotos.get(i.localPhoto)||'':i.photo||palette(i)[0]?.img||'';
 // Match the original catalog card, independently of any custom title in the proposal.
 function keepsKopecks(i){
  const p=i.p
@@ -112,8 +205,8 @@ function choosePrinting(i,id,checked){
 }
 function notify(msg){clearTimeout(timer);$('#toast').textContent=msg;$('#toast').className='show';timer=setTimeout(()=>$('#toast').className='',4000)}
 function save(){
- revision++;if(demo){$('#saved').textContent='Демо без сохранения';return}
- try{localStorage.setItem(key,JSON.stringify(state));$('#saved').innerHTML=icon('check')+'Сохранено в браузере'}catch{$('#saved').textContent='Черновик не сохранён'}
+ revision++;if(demo){releasePhotos();$('#saved').textContent='Демо без сохранения';return}
+ try{localStorage.setItem(key,JSON.stringify(state));releasePhotos();$('#saved').innerHTML=icon('check')+'Сохранено в браузере'}catch{$('#saved').textContent='Черновик не сохранён'}
 }
 function img(src,alt='',cls=''){return src?`<img class="${cls}" src="${esc(src)}" alt="${esc(alt)}" referrerpolicy="no-referrer">`:`<span class="blank">${icon('image')}</span>`}
 function agencyName(){return state.agency.trim()}
@@ -266,7 +359,7 @@ function stage(){if(mode)printSheets();else $('#print').replaceChildren();
  $('[data-act=prev]').disabled=!page;$('[data-act=next]').disabled=page===last();
  $('#sync').innerHTML=icon('sync')+(busy?'Обновляем…':'Обновить цены');$('#sync').disabled=busy||!state.items.length;
  
- $('#strip').innerHTML=Array.from({length:last()+1},(_,n)=>`<button data-page="${n}" class="thumb ${page===n?'chosen':''}" title="${n===0?'Обложка':n===last()?'Контакты':esc(title(state.items[n-1]))}"><div>${slide(n)}</div><span>${n+1}</span></button>`).join('');
+ $('#strip').innerHTML=Array.from({length:last()+1},(_,n)=>`<button data-page="${n}" class="thumb ${page===n?'chosen':''}" title="${n===0?'Обложка':n===last()?'Контакты':esc(title(state.items[n-1]))+' · '+num(state.items[n-1].qty)+' шт.'}"><div>${slide(n)}</div><span>${n+1}</span></button>`).join('');
  const selected=$('#strip .chosen'),strip=$('#strip');if(selected?.offsetWidth)strip.scrollLeft=selected.getBoundingClientRect().left-strip.getBoundingClientRect().left+strip.scrollLeft-(strip.clientWidth-selected.offsetWidth)/2;
  let unsynced=state.items.filter(i=>!i.p.checked).length;
  $('#status').textContent=warning||syncText||(unsynced?'Есть непроверенные цены. Нажмите «Обновить цены» перед отправкой.':state.items.length?'Цены с mojem.com · '+new Date(Math.min(...state.items.map(i=>i.p.checked))).toLocaleString('ru-RU',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'');
@@ -287,6 +380,51 @@ function panel(){
  <div id="rows">${rows()}</div></div>`
 }
 function rows(){return state.items.map((i,n)=>`<button class="item" data-page="${n+1}">${img(photo(i))}<div><b>${esc(title(i))}</b><span>${num(i.qty)} шт. <i>·</i> ${calc(i).invalid?'Уточните цену':rub(calc(i).net)+' / шт.'} ${discount(i)?`<em>−${num(discount(i))}%</em>`:''}</span></div>${icon('right')}</button>`).join('')}
+function copyForRun(i,qty){
+ const copy=structuredClone(i)
+ copy.qty=qty
+ copy.manual=copy.printPrice=null
+ copy.linePrices={}
+ return copy
+}
+function runError(i,qty){
+ const min=variant(i).tiers[0][0],max=i.p.max?i.p.max-1:999999
+ if(!Number.isInteger(qty)||qty<min||qty>max)return 'Укажите целое число от '+num(min)+' до '+num(max)+' шт.'
+ if(qty===i.qty)return 'Укажите другой тираж. На этом листе уже '+num(qty)+' шт.'
+ return conflict({...i,qty})
+}
+function openRun(i){
+ const amounts=variant(i).tiers.map(t=>t[0]).filter(q=>!runError(i,q))
+ const next=amounts.find(q=>q>i.qty)??amounts.at(-1)??''
+ dialog('Ещё один тираж',`<div class="form run-form">
+ <p>${esc(title(i))} · сейчас ${num(i.qty)} шт.</p>
+ <label>Тираж на новом листе<span class="input"><input id="runQty" type="number" step="1" min="${variant(i).tiers[0][0]}" max="${i.p.max?i.p.max-1:999999}" value="${next}" inputmode="numeric" placeholder="Введите количество"><small>шт.</small></span></label>
+ ${amounts.length?`<div class="tiers">${amounts.map(q=>`<button data-run="${q}">${num(q)}</button>`).join('')}</div>`:''}
+ <div id="runPrice" role="status"></div>
+ <small>Новый лист появится сразу за этим. Фото, палитра, нанесения и скидка сохранятся.${calc(i).custom?' Цены, заданные вручную, на новом листе заменятся ценами из прайса.':''}</small>
+ <div class="actions"><button class="btn" data-act="close">Отмена</button><button class="btn blue" data-act="createRun">Добавить лист</button></div></div>`)
+ updateRun(i)
+ $('#runQty').focus()
+ $('#runQty').select()
+}
+function updateRun(i){
+ const qty=Number($('#runQty').value),error=runError(i,qty)
+ const price=$('#runPrice')
+ price.className=error?'round-info':''
+ $('[data-act=createRun]').disabled=!!error
+ $$('[data-run]').forEach(b=>b.classList.toggle('on',+b.dataset.run===qty))
+ const c=calc(copyForRun(i,qty))
+ price.textContent=error||(c.invalid?'Укажите цену вручную на новом листе.':rub(c.net)+' / шт. · '+rub(c.total)+' за тираж')
+}
+function addRun(i){
+ const qty=Number($('#runQty').value)
+ if(runError(i,qty))return updateRun(i)
+ state.items.splice(page,0,copyForRun(i,qty))
+ modal.close()
+ changed(page+1,true)
+ notify('Добавлен лист на '+num(qty)+' шт.')
+}
+
 function editItem(i){
  let p=i.p,v=variant(i),c=calc(i);
  return `<div class="padded form"><div class="heading"><button class="light" data-page="0">${icon('left')}Все товары</button><div class="tools"><button data-act="up" title="Раньше" ${page===1?'disabled':''}>${icon('up')}</button><button data-act="down" title="Позже" ${page===state.items.length?'disabled':''}>${icon('down')}</button><button data-act="delete" title="Удалить">${icon('trash')}</button></div></div>
@@ -294,6 +432,7 @@ function editItem(i){
  ${p.variants.length>1?`<label>Вариант<select data-field="variant">${p.variants.map(x=>`<option value="${x.id}" ${v.id===x.id?'selected':''}>${esc(x.label)}</option>`).join('')}</select></label>`:''}
  <div class="pair">${moneyfield('Тираж','qty',i.qty,'шт.',v.tiers[0][0],p.max?p.max-1:999999)}${moneyfield('Скидка на товар','individual',i.off,'%',0,100,state.off)}</div>
  <div class="tiers">${v.tiers.map(t=>`<button data-tier="${t[0]}" class="${c.price===t[1]?'on':''}">${t[0]}</button>`).join('')}</div>
+ <button class="light run-add" data-act="anotherRun">${icon('plus')}Ещё тираж</button>
  <div class="muted" id="base">${priceInfo(i)}</div>
  <div class="manual"><details ${v.manualOnly?'open':''}><summary>Уточнить цены за штуку ${icon('down')}</summary><div class="form">
  <div class="${c.options.length>1?'line-prices':'pair'}">${moneyfield('Изделие','manual',i.manual,'₽',0,999999,'Прайс')}${c.options.length>1?c.options.map(o=>moneyfield(esc(o.name),'method-'+esc(o.id),i.linePrices?.[o.id],'₽',0,999999,esc(num(o.price)))).join(''):moneyfield('Нанесение','printPrice',i.printPrice,'₽',0,999999,'Авто')}</div>
@@ -301,7 +440,7 @@ function editItem(i){
  <small>Цены до скидки. Чтобы вернуть цену из прайса, очистите поле. При смене тиража или варианта цены сбрасываются.</small></div></details></div>
  <div><h3>Нанесение</h3>${p.options.length>1?'<small class="method-hint">Можно выбрать несколько способов. Каждый попадёт в КП отдельной строкой.</small>':''}${p.options.map(o=>`<label class="choice"><input type="checkbox" data-option="${esc(o.id)}" ${i.opt.includes(o.id)?'checked':''}><span>${esc(o.name)}</span><b>+${rub(o.price)}</b></label>`).join('')}
  <details><summary>Свой вариант и подписи${icon('down')}</summary><div class="form">${moneyfield('Доплата за нанесение','extra',i.extra,'₽/шт.',0,99999)}${c.options.length>1?c.options.map((o,n)=>field('Подпись нанесения '+(n+1),'caption-'+esc(o.id),i.lineNotes?.[o.id]||'',85,esc(o.name))).join('')+field('Подпись доплаты','note',i.note,85,'Доплата за нанесение'):field('Подпись в таблице','note',i.note,85,'Автоматически')}${field('Название на слайде','title',i.title,85,p.name)}</div></details></div>
- <div><h3>Фото из слайдера</h3><div class="gallery">${p.photos.map((s,n)=>`<button data-photo="${n}" class="${s===i.photo?'selected':''}" title="Фото ${n+1}">${img(s,'Фото '+(n+1))}</button>`).join('')||'У товара нет фото в слайдере'}</div><label class="choice"><input type="checkbox" data-act="badge" ${sticker(i)?'checked':''}>Пометка «Только у нас!»</label></div>
+ <div><h3>Фото товара</h3><div class="gallery">${p.photos.map((s,n)=>`<button data-photo="${n}" class="${!i.useLocal&&s===i.photo?'selected':''}" title="Фото ${n+1}">${img(s,'Фото '+(n+1))}</button>`).join('')||'<span>У товара нет фото в слайдере</span>'}</div>${photoControls(i)}<label class="choice"><input type="checkbox" data-act="badge" ${sticker(i)?'checked':''}>Пометка «Только у нас!»</label></div>
  <div><div class="heading"><h3>Палитра · ${palette(i).length} из ${v.palette.length}</h3><button class="light" data-act="palette">${i.hide.length?'Все цвета':'Скрыть все'}</button></div>
  <div class="gallery colorset">${v.palette.map((x,n)=>`<button data-color="${n}" title="${esc(x.name+' · '+x.stock)}" class="${i.hide.includes(x.id)?'off':'selected'}">${img(x.img,x.name)}</button>`).join('')||'<span>Фото цветов не найдены</span>'}</div></div>
  <button class="btn blue" data-page="0">Готово</button></div>`
@@ -432,22 +571,25 @@ function syncItem(i,p){
  return next
 }
 async function sync(initial=false){
+ if(photoBusy)return notify('Дождитесь загрузки фото');
  if(busy||!state.items.length)return;
  busy=true;warning='';syncText='Проверяем карточки на mojem.com…';stage();
+ const requests=new Map();
  const rev=revision,old=[...state.items],pending=[...old],fails=[],diff=[];
  let k=0;
  async function worker(){
   while(k<old.length){
    const n=k++,i=old[n];
    try{
-    const p=await request(i.p.url);const j=initial?item(p):syncItem(i,p);
+    if(!requests.has(i.p.url))requests.set(i.p.url,request(i.p.url));
+    const p=await requests.get(i.p.url);const j=initial?item(p):syncItem(i,p);
     if(initial){
      const wanted=calc(i).options.map(o=>o.name);
      j.opt=p.options.filter(o=>wanted.includes(o.name)).map(o=>o.id);
      if(j.opt.length!==wanted.length)fails.push((p.model||p.name)+' (проверьте нанесение)');
     }
     const a=calc(i),b=calc(j);pending[n]=j;
-    if(a.custom||a.price!==b.price||a.print!==b.print||a.lines.some((l,n)=>l.price!==b.lines[n]?.price))diff.push(`<p><b>${esc(title(i))}</b><br>Изделие ${rub(a.price)} → ${rub(b.price)}<br>Нанесение ${rub(a.print)} → ${rub(b.print)}<br>За тираж ${rub(a.total)} → ${rub(b.total)}</p>`);
+    if(a.custom||a.price!==b.price||a.print!==b.print||a.lines.some((l,n)=>l.price!==b.lines[n]?.price))diff.push(`<p><b>${esc(title(i))} · ${num(i.qty)} шт.</b><br>Изделие ${rub(a.price)} → ${rub(b.price)}<br>Нанесение ${rub(a.print)} → ${rub(b.print)}<br>За тираж ${rub(a.total)} → ${rub(b.total)}</p>`);
    }catch{fails.push(i.p.model||title(i))}
   }
  }
@@ -473,6 +615,9 @@ function preview(){
 function printSheets(){$('#print').innerHTML=Array.from({length:last()+1},(_,n)=>`<div class="paper">${slide(n)}</div>`).join('');if(typeof refreshSwatches==='function')return refreshSwatches($('#print'))}
 async function exportPDF(){
  if(busy)return notify('Дождитесь проверки цен');
+ if(photoBusy)return notify('Дождитесь загрузки фото');
+ const missing=state.items.findIndex(missingPhoto)
+ if(missing>=0){if(mode)preview();render(missing+1,true);return notify('Загрузите фото заново или выберите снимок из слайдера.')}
  if(!state.items.length)return notify('Добавьте хотя бы один товар');
  const bad=state.items.findIndex(i=>calc(i).invalid);
  if(bad!==-1){if(mode)preview();render(bad+1,true);return notify(conflict(active())||'Проверьте цену и тираж')}
@@ -496,22 +641,35 @@ document.addEventListener('click',e=>{
  if(d.page!=null)return render(+d.page,true);
  if(d.url){if(selectedUrls.has(d.url))selectedUrls.delete(d.url);else selectedUrls.add(d.url);search($('#query').value);return}
  if(d.tier){i.manual=i.printPrice=null;i.linePrices={};i.qty=+d.tier;redraw();return}
- if(d.photo!=null){i.photo=i.p.photos[+d.photo];redraw();return}
+ if(d.run){$('#runQty').value=d.run;updateRun(i);return}
+ if(d.photo!=null){i.useLocal=false;i.photo=i.p.photos[+d.photo];redraw();return}
  if(d.color!=null){const id=variant(i).palette[+d.color].id;i.hide=i.hide.includes(id)?i.hide.filter(x=>x!==id):[...i.hide,id];redraw();return}
  switch(d.act){
+ case 'anotherRun':openRun(i);break;
+ case 'createRun':addRun(i);break;
+ case 'upload':if(!photoBusy)$('#localFile').click();else notify('Дождитесь загрузки фото');break;
+ case 'local':i.useLocal=true;redraw();break;
+ case 'forget':delete i.localPhoto;delete i.useLocal;redraw();break;
  case 'new':confirmAction('Новое предложение','Текущий черновик в этом браузере будет заменён.','Создать',()=>{state={...start(),agency:'',items:[],off:0,example:false,intro:''};warning='';changed(0,true)});break;
  case 'prev':render(page-1,true);break;
  case 'next':render(page+1,true);break;
  case 'add':visitCatalog();break;case 'insert':insertSelection();break;
-case 'delete':confirmAction('Удалить товар?',esc(title(i)),'Удалить',()=>{state.items.splice(page-1,1);warning='';changed(0,true)});break;
+case 'delete':confirmAction('Удалить лист?',esc(title(i))+' · '+num(i.qty)+' шт.','Удалить',()=>{state.items.splice(page-1,1);warning='';changed(0,true)});break;
  case 'up':case 'down':{const to=page+(d.act==='up'?-1:1);state.items.splice(page-1,1);state.items.splice(to-1,0,i);changed(to);break}
  case 'palette':i.hide=i.hide.length?[]:variant(i).palette.map(c=>c.id);redraw();break;
  case 'close':modal.close();break;
  case 'accept':modal.close();accept();break;
  }
 });
+document.addEventListener('change',e=>{
+ if(e.target.id!=='localFile')return
+ const file=e.target.files[0]
+ e.target.value=''
+ if(file)importPhoto(active(),file)
+})
 document.addEventListener('input',e=>{
  const el=e.target,d=el.dataset,k=d.field,i=active();
+ if(el.id==='runQty')return updateRun(i);
  if(el.id==='query'||el.id==='category'){search($('#query').value);$('#results').scrollTop=0;return}
  if(d.option){choosePrinting(i,d.option,el.checked);redraw();return}
  if(d.act==='badge'){i.badge=el.checked;save();stage();return}
@@ -536,6 +694,7 @@ document.addEventListener('input',e=>{
  if(i){$('#base').innerHTML=priceInfo(i);$$('[data-tier]').forEach((b,n)=>b.classList.toggle('on',variant(i).tiers[n][1]===calc(i).price))}
 });
 document.addEventListener('keydown',e=>{
+ if(e.target.id==='runQty'&&e.key==='Enter'){e.preventDefault();return addRun(active())}
  if(e.target.id==='query'&&e.key==='Enter')return selectedUrls.size?insertSelection():$('#results button')?.click();
  if(modal.open||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
  if(mode&&e.key==='Escape')preview();
@@ -547,7 +706,7 @@ $('#pdf').innerHTML=icon('download')+'Скачать PDF';$('#pdf').onclick=expo
 $('#sync').onclick=()=>sync(false);
 $('[data-act=prev]').innerHTML=icon('left');$('[data-act=next]').innerHTML=icon('right');
 window.addEventListener('beforeprint',()=>{if(!$('#print').children.length)printSheets()});
-render();if(first&&location.protocol!=='file:')sync(true);else if(state.items.some(i=>!i.p.checked||Date.now()-i.p.checked>86400000)){warning='Проверьте цены на mojem.com перед отправкой.';stage()}
+render();restorePhotos();if(first&&location.protocol!=='file:')sync(true);else if(state.items.some(i=>!i.p.checked||Date.now()-i.p.checked>86400000)){warning='Проверьте цены на mojem.com перед отправкой.';stage()}
 
 
 if(document.fonts)document.fonts.ready.then(()=>stage());
