@@ -50,11 +50,24 @@ if(state.example&&state.agency==='РА «Вектор»')state.agency='';
 let page=0,mode=false,busy=false,warning='',syncText='',timer,revision=0;
 const active=()=>state.items[page-1],last=()=>state.items.length+1,variant=i=>i.p.variants.find(v=>v.id===i.v)||i.p.variants[0],palette=i=>variant(i).palette.filter(c=>!i.hide.includes(c.id)),discount=i=>i.off??state.off, title=i=>i.title||i.p.name;
 const photo=i=>i.photo||palette(i)[0]?.img||'';
+// Match the original catalog card, independently of any custom title in the proposal.
+function keepsKopecks(i){
+ const p=i.p
+ return /^WT0018$/i.test(p.model)||/tyvek|тайв[еэ]к|тайвик|tayvek/i.test((p.name||'')+' '+(p.url||''))
+}
 function calc(i){
  let t=variant(i).tiers.filter(([q])=>q<=i.qty).at(-1),price=i.manual??(t?.[1]||0),options=i.p.options.filter(o=>i.opt.includes(o.id)),print=i.printPrice??(options.reduce((a,b)=>a+b.price,0)+i.extra);
- const cut=x=>Math.round(x*(10000-Math.round(discount(i)*100))/100+1e-7)/100;
- let unit=price+print,net=cut(price)+cut(print);
- return {price,print,unit,net,cut,options,subtotal:unit*i.qty,total:net*i.qty,invalid:!!conflict(i)||!t||!price||!Number.isInteger(i.qty)||(i.p.max>0&&i.qty>=i.p.max)};
+ // Use integer kopecks and basis points. Calculate totals from the visible line items.
+ const exact=keepsKopecks(i),factor=10000-Math.round(discount(i)*100)
+ const amount=(x,f=10000)=>{
+  const v=Math.round(x*100)*f
+  return exact?Math.round(v/10000)/100:Math.floor(v/1000000)
+ }
+ const cut=x=>amount(x,factor)
+ const money=x=>Math.round(x*100)/100
+ const unit=money(amount(price)+amount(print)),net=money(cut(price)+cut(print))
+ const roundedToZero=factor>0&&[price,print].some(x=>x>0&&cut(x)===0);
+ return {price,print,unit,net,cut,amount,options,roundedToZero,subtotal:money(unit*i.qty),total:money(net*i.qty),invalid:!!conflict(i)||!t||!price||!Number.isInteger(i.qty)||(i.p.max>0&&i.qty>=i.p.max)};
 }
 function notify(msg){clearTimeout(timer);$('#toast').textContent=msg;$('#toast').className='show';timer=setTimeout(()=>$('#toast').className='',4000)}
 function save(){
@@ -84,7 +97,7 @@ function tableRows(i){
  let label=i.note||c.options.map(o=>o.name).join(' + ')||(c.print?'Нанесение':'Без нанесения');
  if(label.length>82)label='Нанесение по согласованному макету';
  const row=(s,a,b)=>[s,c.invalid?'—':rub(a),c.invalid?'—':rub(b)];
- return [[`Тираж ${num(i.qty)} шт.`,i.manual!=null||i.printPrice!=null?'Базовая цена':'Цена сайта','Цена для вас'],row('Изделие/шт.',c.price,c.cut(c.price)),row(label+(c.print?' / шт.':''),c.print,c.cut(c.print)),row('Итого/шт.',c.unit,c.net),row('Итого за тираж',c.subtotal,c.total)]
+ return [[`Тираж ${num(i.qty)} шт.`,i.manual!=null||i.printPrice!=null?'Базовая цена':'Цена сайта','Цена для вас'],row('Изделие/шт.',c.amount(c.price),c.cut(c.price)),row(label+(c.print?' / шт.':''),c.amount(c.print),c.cut(c.print)),row('Итого/шт.',c.unit,c.net),row('Итого за тираж',c.subtotal,c.total)]
 }
 const offerBox={x:44,w:434,photoX:498,photoW:408,photoH:357.4,top:46,tableY:150,
  heights:[50,50,65,50,50],widths:[190,116,128],barY:438,barH:139,paletteY:428,paletteH:149};
@@ -112,7 +125,7 @@ function colorPositions(ratios){
 function offerData(i){
  const rows=tableRows(i),c=calc(i),off=discount(i);
  return {name:slideTitle(i),badge:sticker(i),rows,url:i.p.url,photo:photo(i),colors:palette(i).map(x=>x.img),
-  sale:!c.invalid&&off>0&&c.net<c.unit-1e-6?'−'+num(off)+'%':''}
+  sale:!c.invalid&&off>0&&c.net<c.unit?'−'+num(off)+'%':''}
 }
 const cq=n=>(n/9.5).toFixed(5)+'cqw';
 const boxStyle=(x,y,w,h)=>'left:'+cq(x)+';top:'+cq(y)+';width:'+cq(w)+';height:'+cq(h);
@@ -234,7 +247,7 @@ function editItem(i){
  <div class="gallery colorset">${v.palette.map((x,n)=>`<button data-color="${n}" title="${esc(x.name+' · '+x.stock)}" class="${i.hide.includes(x.id)?'off':'selected'}">${img(x.img,x.name)}</button>`).join('')||'<span>Фото цветов не найдены</span>'}</div></div>
  <button class="btn blue" data-page="0">Готово</button></div>`
 }
-function priceInfo(i){const c=calc(i);if(conflict(i))return esc(conflict(i));if(variant(i).manualOnly&&!i.manual)return "Укажите цену изделия вручную.";if(!i.p.checked)return "Прайс за сентябрь. Сверьте с mojem.com.";return c.invalid?'Тираж вне прайса. Укажите от '+variant(i).tiers[0][0]+(i.p.max?' до '+(i.p.max-1):'')+' шт.':(i.manual!=null?'Своя цена · ':'Изделие по прайсу · ')+rub(c.price)+' / шт.'+(i.off!==null?' · Своя скидка':' · Общая скидка')}
+function priceInfo(i){const c=calc(i);if(conflict(i))return esc(conflict(i));if(variant(i).manualOnly&&!i.manual)return "Укажите цену изделия вручную.";if(!c.invalid&&c.roundedToZero)return '<span class="round-info">После округления '+(c.cut(c.price)===0?'изделие':'нанесение')+' стоит 0 ₽. Проверьте цену и скидку.</span>';if(!i.p.checked)return "Прайс за сентябрь. Сверьте с mojem.com.";return c.invalid?'Тираж вне прайса. Укажите от '+variant(i).tiers[0][0]+(i.p.max?' до '+(i.p.max-1):'')+' шт.':(i.manual!=null?'Своя цена · ':'Изделие по прайсу · ')+rub(c.price)+' / шт.'+(i.off!==null?' · Своя скидка':' · Общая скидка')+(keepsKopecks(i)?' · С копейками':'')}
 
 
 const modal=$('#modal');modal.addEventListener('close',()=>{if(!modal.open){modal.className='';modal.replaceChildren();adding=false}});
