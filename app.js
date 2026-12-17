@@ -56,18 +56,59 @@ function keepsKopecks(i){
  return /^WT0018$/i.test(p.model)||/tyvek|тайв[еэ]к|тайвик|tayvek/i.test((p.name||'')+' '+(p.url||''))
 }
 function calc(i){
- let t=variant(i).tiers.filter(([q])=>q<=i.qty).at(-1),price=i.manual??(t?.[1]||0),options=i.p.options.filter(o=>i.opt.includes(o.id)),print=i.printPrice??(options.reduce((a,b)=>a+b.price,0)+i.extra);
- // Use integer kopecks and basis points. Calculate totals from the visible line items.
+ const t=variant(i).tiers.filter(([q])=>q<=i.qty).at(-1),price=i.manual??(t?.[1]||0)
+ const options=i.p.options.filter(o=>i.opt.includes(o.id))
  const exact=keepsKopecks(i),factor=10000-Math.round(discount(i)*100)
+ const money=x=>Math.round(x*100)/100
  const amount=(x,f=10000)=>{
   const v=Math.round(x*100)*f
   return exact?Math.round(v/10000)/100:Math.floor(v/1000000)
  }
  const cut=x=>amount(x,factor)
- const money=x=>Math.round(x*100)/100
- const unit=money(amount(price)+amount(print)),net=money(cut(price)+cut(print))
- const roundedToZero=factor>0&&[price,print].some(x=>x>0&&cut(x)===0);
- return {price,print,unit,net,cut,amount,options,roundedToZero,subtotal:money(unit*i.qty),total:money(net*i.qty),invalid:!!conflict(i)||!t||!price||!Number.isInteger(i.qty)||(i.p.max>0&&i.qty>=i.p.max)};
+ const lines=[]
+ function append(name,value){
+  lines.push({name,price:value,base:amount(value),net:cut(value)})
+ }
+ const multi=options.length>1
+ const extra=i.extra||0
+ if(!multi){
+  const o=options[0],value=i.printPrice??((o?.price||0)+extra)
+  append(i.note?.trim()||o?.name||(value?'Нанесение':'Без нанесения'),value)
+ }else{
+  for(const o of options)append(i.lineNotes?.[o.id]?.trim()||o.name,i.linePrices?.[o.id]??o.price)
+  if(extra>0)append(i.note?.trim()||'Доплата за нанесение',extra)
+ }
+ const sum=key=>money(lines.reduce((acc,l)=>acc+l[key],0))
+ // Older drafts can contain a single negotiated total for several methods.
+ // Show its difference explicitly, without assigning invented prices to the methods.
+ if(multi&&i.printPrice!=null){
+  const base=money(amount(i.printPrice)-sum('base')),net=money(cut(i.printPrice)-sum('net'))
+  if(base||net)lines.push({name:'Корректировка нанесения',price:money(i.printPrice-sum('price')),base,net})
+ }
+ const print=sum('price'),unit=money(amount(price)+sum('base')),net=money(cut(price)+sum('net'))
+ const roundedToZero=factor>0&&((price>0&&!cut(price))||lines.some(l=>l.price>0&&l.net===0))
+ const custom=i.manual!=null||i.printPrice!=null||options.some(o=>i.linePrices?.[o.id]!=null)
+ return {price,print,lines,unit,net,cut,amount,options,custom,roundedToZero,subtotal:money(unit*i.qty),total:money(net*i.qty),invalid:!!conflict(i)||!t||!price||!Number.isInteger(i.qty)||(i.p.max>0&&i.qty>=i.p.max)}
+}
+function choosePrinting(i,id,checked){
+ const before=i.p.options.filter(o=>i.opt.includes(o.id))
+ if(before.length===1){
+  const key=before[0].id
+  if(i.printPrice!=null&&!i.extra)(i.linePrices??={})[key]=i.printPrice
+  if(i.note?.trim())(i.lineNotes??={})[key]=i.note
+ }
+ if(!checked){
+  if(i.linePrices)delete i.linePrices[id]
+  if(i.lineNotes)delete i.lineNotes[id]
+ }
+ i.opt=checked?[...new Set([...i.opt,id])]:i.opt.filter(x=>x!==id)
+ const single=i.opt.length===1?i.opt[0]:null
+ i.printPrice=single!=null?i.linePrices?.[single]??null:null
+ i.note=single!=null?i.lineNotes?.[single]||'':''
+ if(single!=null){
+  if(i.linePrices)delete i.linePrices[single]
+  if(i.lineNotes)delete i.lineNotes[single]
+ }
 }
 function notify(msg){clearTimeout(timer);$('#toast').textContent=msg;$('#toast').className='show';timer=setTimeout(()=>$('#toast').className='',4000)}
 function save(){
@@ -92,12 +133,25 @@ function slideTitle(i){
  return words.length>1?words.slice(0,at).join(' ')+'\n'+words.slice(at).join(' '):name
 }
 const sticker=i=>i.badge??(i.p.model==='LN0150');
-function tableRows(i){
- const c=calc(i);
- let label=i.note||c.options.map(o=>o.name).join(' + ')||(c.print?'Нанесение':'Без нанесения');
- if(label.length>82)label='Нанесение по согласованному макету';
- const row=(s,a,b)=>[s,c.invalid?'—':rub(a),c.invalid?'—':rub(b)];
- return [[`Тираж ${num(i.qty)} шт.`,i.manual!=null||i.printPrice!=null?'Базовая цена':'Цена сайта','Цена для вас'],row('Изделие/шт.',c.amount(c.price),c.cut(c.price)),row(label+(c.print?' / шт.':''),c.amount(c.print),c.cut(c.print)),row('Итого/шт.',c.unit,c.net),row('Итого за тираж',c.subtotal,c.total)]
+function tableRows(i,c=calc(i)){
+ const row=(s,a,b)=>[s,c.invalid?'—':rub(a),c.invalid?'—':rub(b)]
+ return [
+  [`Тираж ${num(i.qty)} шт.`,c.custom?'Базовая цена':'Цена сайта','Цена для вас'],
+  row('Изделие/шт.',c.amount(c.price),c.cut(c.price)),
+  ...c.lines.map(l=>row(l.name+(l.price||c.options.length?' / шт.':''),l.base,l.net)),
+  row('Итого/шт.',c.unit,c.net),
+  row('Итого за тираж',c.subtotal,c.total)
+ ]
+}
+function sheetBox(count){
+ const n=count-4
+ if(n<=1)return offerBox
+ const stretch=Math.min(1,Math.max(0,(n-2)/3))
+ const tableY=150-17*stretch,barY=438+27*stretch,barH=577-barY
+ const tableH=barY-19-tableY
+ const fixed=Math.max(26,43-(n-2)*3.6)
+ const heights=[fixed,fixed-2,...Array(n).fill((tableH-4*fixed+2)/n),fixed+2,fixed-2]
+ return {...offerBox,tableY,barY,barH,heights}
 }
 const offerBox={x:44,w:434,photoX:498,photoW:408,photoH:357.4,top:46,tableY:150,
  heights:[50,50,65,50,50],widths:[190,116,128],barY:438,barH:139,paletteY:428,paletteH:149};
@@ -123,7 +177,7 @@ function colorPositions(ratios){
  })
 }
 function offerData(i){
- const rows=tableRows(i),c=calc(i),off=discount(i);
+ const c=calc(i),rows=tableRows(i,c),off=discount(i);
  return {name:slideTitle(i),badge:sticker(i),rows,url:i.p.url,photo:photo(i),colors:palette(i).map(x=>x.img),
   sale:!c.invalid&&off>0&&c.net<c.unit?'−'+num(off)+'%':''}
 }
@@ -152,15 +206,17 @@ function offerTypography(d,measure){
   }
  }
  const titleSize=fit(main,34,width),subSize=sub?fit(sub,Math.min(23,titleSize*.87),width):0
+ const total=d.rows.length-2,box=sheetBox(d.rows.length)
  const cells=d.rows.map((row,r)=>row.map((s,c)=>{
-  const hot=r===3&&c!==1,bold=hot&&c===2
+  const hot=r===total&&c!==1,bold=hot&&c===2
   const w=offerBox.widths[c]-24
-  if(!c&&r===2){
+  if(!c&&r>=2&&r<total){
+   const height=box.heights[r]-5
    const bracket=s.indexOf(' (')
    if(bracket>0){
     const lines=[s.slice(0,bracket),s.slice(bracket+1)]
     const size=Math.min(...lines.map(part=>fit(part,15,w)))
-    if(size>=12)return {size,lines,bold}
+    if(size>=12&&size*2*1.18<=height)return {size,lines,bold}
    }
    let size=15,lines
    do{
@@ -177,22 +233,22 @@ function offerTypography(d,measure){
      }
     }
     if(lines.length===3&&size>13&&lines[2].length<8){size-=.4;continue}
-    if(lines.length<=3||size<=8)break
+    if(lines.length*size*1.18<=height||size<=7)break
     size-=.4
    }while(true)
-   return {size,lines,bold}
+   return {size:Math.min(size,height/(1.18*lines.length)),lines,bold}
   }
   return {size:fit(s,hot?20:!r&&!c?18:!r?15.6:16.5,w,bold),lines:[s],bold}
  }))
- return {main,sub,titleSize,subSize,cells,netSize:fit(d.rows[3][2],40,d.sale?183:240),oldSize:fit(d.rows[3][1],21,78),saleSize:fit(d.sale,26,87,true)}
+ return {main,sub,titleSize,subSize,cells,box,total,netSize:fit(d.rows.at(-2)[2],40,d.sale?183:240),oldSize:fit(d.rows.at(-2)[1],21,78),saleSize:fit(d.sale,26,87,true)}
 }
 function product(i){
- const d=offerData(i),b=offerBox,t=offerTypography(d,previewWidth),colors=palette(i);
- const [_,old,net]=d.rows[3],pos=colorPositions(colors.map(()=>1));
+ const d=offerData(i),t=offerTypography(d,previewWidth),b=t.box,colors=palette(i);
+ const [_,old,net]=d.rows.at(-2),pos=colorPositions(colors.map(()=>1));
  const place=boxStyle(b.photoX,colors.length?b.top:(950*21/32-b.photoH)/2,b.photoW,b.photoH)
  return `<article class="sheet goods">
- <div class="sheethead" style="${boxStyle(b.x,b.top,b.w,84)}"><h2><a href="${esc(d.url)}" target="_blank" rel="noopener"><span style="font-size:${cq(t.titleSize)}">${esc(t.main)}</span>${t.sub?`<span style="font-size:${cq(t.subSize)}">${esc(t.sub)}</span>`:''}</a></h2>${d.badge?img('exclusive.png','Только у нас!'):''}</div>
- <div class="priceblock" style="${boxStyle(b.x,b.tableY,b.w,b.heights.reduce((s,v)=>s+v,0))}"><table><colgroup>${b.widths.map(w=>`<col style="width:${100*w/b.w}%">`).join('')}</colgroup><tbody>${t.cells.map((row,r)=>`<tr class="${r===3?'accent':''}" style="height:${cq(b.heights[r])}">${row.map(c=>`<td style="font-size:${cq(c.size)}">${c.lines.map(esc).join('<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+ <div class="sheethead" style="${boxStyle(b.x,b.top,b.w,Math.min(84,b.tableY-b.top-8))}"><h2><a href="${esc(d.url)}" target="_blank" rel="noopener"><span style="font-size:${cq(t.titleSize)}">${esc(t.main)}</span>${t.sub?`<span style="font-size:${cq(t.subSize)}">${esc(t.sub)}</span>`:''}</a></h2>${d.badge?img('exclusive.png','Только у нас!'):''}</div>
+ <div class="priceblock" style="${boxStyle(b.x,b.tableY,b.w,b.heights.reduce((s,v)=>s+v,0))}"><table><colgroup>${b.widths.map(w=>`<col style="width:${100*w/b.w}%">`).join('')}</colgroup><tbody>${t.cells.map((row,r)=>`<tr class="${r===t.total?'accent':''}" style="height:${cq(b.heights[r])}">${row.map(c=>`<td style="font-size:${cq(c.size)}">${c.lines.map(esc).join('<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
  <div class="deal ${d.sale?'':'plain'}" style="${boxStyle(b.x,b.barY,b.w,b.barH)}"><div><span>Цена для вас</span><strong style="font-size:${cq(t.netSize)}">${esc(net)}</strong></div>${d.sale?`<s style="font-size:${cq(t.oldSize)}">${esc(old)}</s><b style="font-size:${cq(t.saleSize)}">${esc(d.sale)}</b>`:''}</div>
  <div class="portrait" style="${place}">${img(d.photo,title(i))}</div>
  <div class="colors" style="${boxStyle(b.photoX,b.paletteY,b.photoW,b.paletteH)}">${colors.map((x,j)=>`<span title="${esc(x.name)}" style="${boxStyle(pos[j].x,pos[j].y,pos[j].w,pos[j].h)}"><img alt="${esc(x.name)}" data-swatch="${esc(x.img)}" src="${esc(x.img)}" referrerpolicy="no-referrer"></span>`).join('')}</div>
@@ -239,9 +295,12 @@ function editItem(i){
  <div class="pair">${moneyfield('Тираж','qty',i.qty,'шт.',v.tiers[0][0],p.max?p.max-1:999999)}${moneyfield('Скидка на товар','individual',i.off,'%',0,100,state.off)}</div>
  <div class="tiers">${v.tiers.map(t=>`<button data-tier="${t[0]}" class="${c.price===t[1]?'on':''}">${t[0]}</button>`).join('')}</div>
  <div class="muted" id="base">${priceInfo(i)}</div>
- <div class="manual"><details ${v.manualOnly?'open':''}><summary>Уточнить цены за штуку ${icon('down')}</summary><div class="form"><div class="pair">${moneyfield('Изделие','manual',i.manual,'₽',0,999999,'Прайс')}${moneyfield('Нанесение','printPrice',i.printPrice,'₽',0,999999,'Авто')}</div><small>Укажите цены до скидки. При смене тиража или варианта снова применяется прайс. Изменение способа нанесения сбрасывает ручную цену печати.</small></div></details></div>
- <div><h3>Нанесение</h3>${p.options.map(o=>`<label class="choice"><input type="checkbox" data-option="${esc(o.id)}" ${i.opt.includes(o.id)?'checked':''}><span>${esc(o.name)}</span><b>+${rub(o.price)}</b></label>`).join('')}
- <details><summary>Свой вариант и подписи${icon('down')}</summary><div class="form">${moneyfield('Доплата за нанесение','extra',i.extra,'₽/шт.',0,99999)}${field('Подпись в таблице','note',i.note,85,'Автоматически')}${field('Название на слайде','title',i.title,85,p.name)}</div></details></div>
+ <div class="manual"><details ${v.manualOnly?'open':''}><summary>Уточнить цены за штуку ${icon('down')}</summary><div class="form">
+ <div class="${c.options.length>1?'line-prices':'pair'}">${moneyfield('Изделие','manual',i.manual,'₽',0,999999,'Прайс')}${c.options.length>1?c.options.map(o=>moneyfield(esc(o.name),'method-'+esc(o.id),i.linePrices?.[o.id],'₽',0,999999,esc(num(o.price)))).join(''):moneyfield('Нанесение','printPrice',i.printPrice,'₽',0,999999,'Авто')}</div>
+ ${c.options.length>1&&i.printPrice!=null?'<small>В черновике задана общая цена нанесения '+rub(i.printPrice)+'. Укажите цену отдельного способа, чтобы перейти к расчёту по строкам.</small>':''}
+ <small>Цены до скидки. Чтобы вернуть цену из прайса, очистите поле. При смене тиража или варианта цены сбрасываются.</small></div></details></div>
+ <div><h3>Нанесение</h3>${p.options.length>1?'<small class="method-hint">Можно выбрать несколько способов. Каждый попадёт в КП отдельной строкой.</small>':''}${p.options.map(o=>`<label class="choice"><input type="checkbox" data-option="${esc(o.id)}" ${i.opt.includes(o.id)?'checked':''}><span>${esc(o.name)}</span><b>+${rub(o.price)}</b></label>`).join('')}
+ <details><summary>Свой вариант и подписи${icon('down')}</summary><div class="form">${moneyfield('Доплата за нанесение','extra',i.extra,'₽/шт.',0,99999)}${c.options.length>1?c.options.map((o,n)=>field('Подпись нанесения '+(n+1),'caption-'+esc(o.id),i.lineNotes?.[o.id]||'',85,esc(o.name))).join('')+field('Подпись доплаты','note',i.note,85,'Доплата за нанесение'):field('Подпись в таблице','note',i.note,85,'Автоматически')}${field('Название на слайде','title',i.title,85,p.name)}</div></details></div>
  <div><h3>Фото из слайдера</h3><div class="gallery">${p.photos.map((s,n)=>`<button data-photo="${n}" class="${s===i.photo?'selected':''}" title="Фото ${n+1}">${img(s,'Фото '+(n+1))}</button>`).join('')||'У товара нет фото в слайдере'}</div><label class="choice"><input type="checkbox" data-act="badge" ${sticker(i)?'checked':''}>Пометка «Только у нас!»</label></div>
  <div><div class="heading"><h3>Палитра · ${palette(i).length} из ${v.palette.length}</h3><button class="light" data-act="palette">${i.hide.length?'Все цвета':'Скрыть все'}</button></div>
  <div class="gallery colorset">${v.palette.map((x,n)=>`<button data-color="${n}" title="${esc(x.name+' · '+x.stock)}" class="${i.hide.includes(x.id)?'off':'selected'}">${img(x.img,x.name)}</button>`).join('')||'<span>Фото цветов не найдены</span>'}</div></div>
@@ -366,8 +425,8 @@ async function request(url){
 function syncItem(i,p){
  if(i.p.model&&i.p.model!==p.model&&i.p.url!==p.url)throw Error('model');
  const v=p.variants.find(v=>v.id===i.v)||(i.v==='0'&&!variant(i).palette.length?p.variants[0]:null);if(!v)throw Error('variant');
- const next={...i,p,v:v.id,manual:null,printPrice:null,photo:p.photos.includes(i.photo)?i.photo:p.photos[0]||v.palette[0]?.img||''};
- next.opt=i.opt.map(id=>{const before=i.p.options.find(o=>o.id===id);const after=p.options.find(o=>o.name===before.name);if(!after)throw Error('option');return after.id});
+ const next={...i,p,v:v.id,manual:null,printPrice:null,linePrices:{},lineNotes:{},photo:p.photos.includes(i.photo)?i.photo:p.photos[0]||v.palette[0]?.img||''};
+ next.opt=i.opt.map(id=>{const before=i.p.options.find(o=>o.id===id);const after=p.options.find(o=>o.name===before.name);if(!after)throw Error('option');if(i.lineNotes?.[id])next.lineNotes[after.id]=i.lineNotes[id];return after.id});
  next.hide=i.hide.filter(id=>v.palette.some(c=>c.id===id));
  if(calc(next).invalid)throw Error('quantity');
  return next
@@ -388,7 +447,7 @@ async function sync(initial=false){
      if(j.opt.length!==wanted.length)fails.push((p.model||p.name)+' (проверьте нанесение)');
     }
     const a=calc(i),b=calc(j);pending[n]=j;
-    if(i.manual!=null||i.printPrice!=null||a.price!==b.price||a.print!==b.print)diff.push(`<p><b>${esc(title(i))}</b><br>Изделие ${rub(a.price)} → ${rub(b.price)}<br>Нанесение ${rub(a.print)} → ${rub(b.print)}<br>За тираж ${rub(a.total)} → ${rub(b.total)}</p>`);
+    if(a.custom||a.price!==b.price||a.print!==b.print||a.lines.some((l,n)=>l.price!==b.lines[n]?.price))diff.push(`<p><b>${esc(title(i))}</b><br>Изделие ${rub(a.price)} → ${rub(b.price)}<br>Нанесение ${rub(a.print)} → ${rub(b.print)}<br>За тираж ${rub(a.total)} → ${rub(b.total)}</p>`);
    }catch{fails.push(i.p.model||title(i))}
   }
  }
@@ -436,7 +495,7 @@ document.addEventListener('click',e=>{
  const d=b.dataset,i=active();
  if(d.page!=null)return render(+d.page,true);
  if(d.url){if(selectedUrls.has(d.url))selectedUrls.delete(d.url);else selectedUrls.add(d.url);search($('#query').value);return}
- if(d.tier){i.manual=i.printPrice=null;i.qty=+d.tier;redraw();return}
+ if(d.tier){i.manual=i.printPrice=null;i.linePrices={};i.qty=+d.tier;redraw();return}
  if(d.photo!=null){i.photo=i.p.photos[+d.photo];redraw();return}
  if(d.color!=null){const id=variant(i).palette[+d.color].id;i.hide=i.hide.includes(id)?i.hide.filter(x=>x!==id):[...i.hide,id];redraw();return}
  switch(d.act){
@@ -454,18 +513,23 @@ case 'delete':confirmAction('Удалить товар?',esc(title(i)),'Удал
 document.addEventListener('input',e=>{
  const el=e.target,d=el.dataset,k=d.field,i=active();
  if(el.id==='query'||el.id==='category'){search($('#query').value);$('#results').scrollTop=0;return}
- if(d.option){i.opt=el.checked?[...i.opt,d.option]:i.opt.filter(x=>x!==d.option);i.printPrice=null;redraw();return}
+ if(d.option){choosePrinting(i,d.option,el.checked);redraw();return}
  if(d.act==='badge'){i.badge=el.checked;save();stage();return}
  if(!k)return;
- if(k==='variant'){i.manual=i.printPrice=null;i.v=el.value;i.hide=[];i.qty=Math.max(i.qty,variant(i).tiers[0][0]);redraw();return}
+ if(k==='variant'){i.manual=i.printPrice=null;i.linePrices={};i.v=el.value;i.hide=[];i.qty=Math.max(i.qty,variant(i).tiers[0][0]);redraw();return}
  let val=el.value;
  if(el.type==='number'){
   val=Math.min(+el.max,Math.max(0,+val||0));val=k==='qty'?Math.floor(val):Math.round(val*100)/100;
   if(+el.value!==val)el.value=val;
  }
- if(k==='extra'){i.printPrice=null;$('[data-field=printPrice]').value=''}
- if(k==='qty') {i.manual=i.printPrice=null; for(const f of $$('[data-field=manual],[data-field=printPrice]')) f.value=''}
- if(k==='manual'||k==='printPrice')i[k]=el.value===''?null:val;else if(k==='individual')i.off=el.value===''?null:val;
+ if(k==='extra'){i.printPrice=null;const f=$('[data-field=printPrice]');if(f)f.value=''}
+ if(k==='qty') {i.manual=i.printPrice=null;i.linePrices={}; for(const f of $$('[data-field=manual],[data-field=printPrice],[data-field^=method-]')) f.value=''}
+ if(k.startsWith('method-')){
+  const id=k.slice(7);i.linePrices??={}
+  if(el.value==='')delete i.linePrices[id];else i.linePrices[id]=val
+  i.printPrice=null
+ }else if(k.startsWith('caption-'))(i.lineNotes??={})[k.slice(8)]=val
+ else if(k==='manual'||k==='printPrice')i[k]=el.value===''?null:val;else if(k==='individual')i.off=el.value===''?null:val;
  else if(['qty','extra','note','title'].includes(k))i[k]=val;else state[k]=val;
  save();stage();
  if($('#rows'))$('#rows').innerHTML=rows();

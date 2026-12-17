@@ -46,11 +46,10 @@ function drawProposal(doc,fonts,images,data){
  let y=logoY+logoH
  if(data.agency)y=label(data.agency,76,y+20.9,798,22.8,'Bold','center',B,2)
  if(data.intro)label(data.intro,138,y+11.4,674,14.7,'Regular','center',K,4)
- const b=offerBox
  const measure=(s,bold)=>doc.font(bold?'Bold':'Regular').fontSize(100).widthOfString(s)/100
  for(const i of data.items){
   page()
-  const t=offerTypography(i,measure),x=b.x,w=b.w
+  const t=offerTypography(i,measure),b=t.box,x=b.x,w=b.w
   const block=(x,y,w,h,r,color)=>doc.roundedRect(x,y,w,h,r).fill(color)
   const rule=(x,y,x2,y2,color,lineWidth=.85)=>doc.moveTo(x,y).lineTo(x2,y2).lineWidth(lineWidth).strokeColor(color).stroke()
   function line(s,x,cy,sz,color='#16161a',bold=false,align='left'){
@@ -59,20 +58,20 @@ function drawProposal(doc,fonts,images,data){
    doc.text(s,x-(align==='right'?len:align==='center'?len/2:0),cy-doc.currentLineHeight()/2,{lineBreak:false})
    return len
   }
-  const ty=b.top+42
+  const ty=b.top+Math.min(84,b.tableY-b.top-8)/2
   line(t.main,x,ty-(t.sub?t.subSize*.59+3:0),t.titleSize,'#242426')
   if(t.sub)line(t.sub,x,ty+t.titleSize*.59+3,t.subSize,'#85858b')
   if(i.badge)imageAt('exclusive.png',x+w-134,ty-24,134,48)
   const h=b.heights.reduce((s,n)=>s+n,0),top=b.tableY
   doc.save().roundedRect(x,top,w,h,16.5).clip()
   doc.rect(x,top,w,b.heights[0]).fill('#f0f0f2')
-  doc.rect(x,top+h-b.heights[4]-b.heights[3],w,b.heights[3]).fill('#ffebf3')
+  doc.rect(x,top+h-b.heights.at(-1)-b.heights.at(-2),w,b.heights.at(-2)).fill('#ffebf3')
   let cy=top
   t.cells.forEach((row,r)=>{
    let cx=x
    if(r)rule(x,cy,x+w,cy,'#ececee',.75)
    row.forEach(({lines,size,bold},c)=>{
-    const hot=r===3&&c!==1
+    const hot=r===t.total&&c!==1
     lines.forEach((s,j)=>line(s,c?cx+b.widths[c]-12:cx+12,cy+b.heights[r]/2+(j-(lines.length-1)/2)*size*1.18,size,hot?offerPink:'#16161a',bold,c?'right':'left'))
     cx+=b.widths[c]
    })
@@ -84,10 +83,10 @@ function drawProposal(doc,fonts,images,data){
   const center=b.barY+b.barH/2
   block(x,b.barY,w,b.barH,19,'#f2f2f3')
   line('Цена для вас',x+20,center-(i.sale?t.netSize*.55+3:0),19,'#414146')
-  line(i.rows[3][2],i.sale?x+20:x+w-20,center+(i.sale?14.2:0),t.netSize,offerPink,false,i.sale?'left':'right')
+  line(i.rows.at(-2)[2],i.sale?x+20:x+w-20,center+(i.sale?14.2:0),t.netSize,offerPink,false,i.sale?'left':'right')
   if(i.sale){
    rule(x+218,center-45.5,x+218,center+45.5,'#d5d5d8',1.14)
-   const mid=x+265.5,half=line(i.rows[3][1],mid,center,t.oldSize,'#414146',false,'center')*.53
+   const mid=x+265.5,half=line(i.rows.at(-2)[1],mid,center,t.oldSize,'#414146',false,'center')*.53
    rule(mid-half,center+half*.12,mid+half,center-half*.12,'#414146',1.24)
    block(x+313,center-24.25,104,48.5,24.25,offerPink)
    line(i.sale,x+365,center,t.saleSize,'#ffffff',true,'center')
